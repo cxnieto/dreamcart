@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dreamcart · un juego sin código de juego</title>
+<style>
+:root{--bg:#0a0f1e;--card:#111a2e;--line:#1d2a44;--text:#e6f1ff;--dim:#8892b0;--mint:#64ffda}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:980px;margin:0 auto;padding:1.6rem 1.1rem 3rem}
+h1{font-size:1.6rem;margin:0}.dim{color:var(--dim)}
+.screens{display:grid;grid-template-columns:1fr 1fr;gap:1.2rem;margin:1.4rem 0}
+figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.9rem}
+figcaption{font-size:.9rem;margin-bottom:.6rem}figcaption b{color:var(--mint)}
+canvas{width:100%;aspect-ratio:1;image-rendering:pixelated;border-radius:8px;display:block;background:#000}
+.bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+button{padding:.6rem 1rem;border-radius:8px;border:1px solid var(--line);background:#0d1426;color:var(--text);font:600 1rem system-ui;cursor:pointer;touch-action:none}
+button.main{background:var(--mint);color:#0a0f1e;border:0}
+.pad{font-size:1.4rem;min-width:4rem}
+#status{font-family:ui-monospace,monospace;font-size:.85rem;color:var(--dim)}
+@media (max-width:700px){.screens{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>dreamcart</h1>
+<p class="dim">La pantalla de la derecha no tiene código de juego. Es una red neuronal que miró 200 mil cuadros de partidas y aprendió a imaginar el siguiente cuadro a partir de los 4 anteriores y del botón que tocas. A la izquierda corre el juego de verdad, con los mismos botones, para que veas dónde se equivoca.</p>
+<div class="screens">
+<figure><figcaption><b>Juego real</b> · reglas escritas en código</figcaption><canvas id="real" width="48" height="48"></canvas></figure>
+<figure><figcaption><b>El sueño</b> · solo una red neuronal</figcaption><canvas id="dream" width="48" height="48"></canvas></figure>
+</div>
+<div class="bar">
+<button class="pad" id="left" aria-label="Izquierda">◀</button>
+<button class="pad" id="right" aria-label="Derecha">▶</button>
+<button class="main" id="start">Jugar</button>
+<button id="sync">Volver a sincronizar</button>
+<span id="status">Cargando la red…</span>
+</div>
+<p class="dim">Teclado: ← → o A D. Cuando el sueño se aleja mucho del juego real, toca "Volver a sincronizar".</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
+<script>
+const MODEL = "__MODEL__";
+const S = 48, PW = 8, PY = 44, ROWS = [6, 8, 10, 12];
+const PALETTE = [[10, 15, 30], [136, 146, 176], [139, 123, 255], [100, 255, 218]];
+
+class Breakout {
+  constructor() { this.reset(); }
+  reset() {
+    this.bricks = ROWS.map(() => Array(11).fill(true));
+    this.paddle = 2 + Math.floor(Math.random() * (S - 4 - PW));
+    this.ball = [10 + Math.floor(Math.random() * 28), 24];
+    this.vel = [Math.random() < 0.5 ? -1 : 1, 1];
+  }
+  frame() {
+    const f = new Uint8Array(S * S);
+    for (let x = 0; x < S; x++) { f[x] = f[S + x] = 1; }
+    for (let y = 0; y < S; y++) { f[y * S] = f[y * S + 1] = f[y * S + S - 1] = f[y * S + S - 2] = 1; }
+    ROWS.forEach((y, r) => this.bricks[r].forEach((on, c) => { if (on) for (let k = 0; k < 3; k++) f[y * S + 3 + c * 4 + k] = 2; }));
+    for (let y = PY; y < PY + 2; y++) for (let x = this.paddle; x < this.paddle + PW; x++) f[y * S + x] = 3;
+    const [bx, by] = this.ball;
+    for (let y = by; y < by + 2; y++) for (let x = bx; x < bx + 2; x++) if (y >= 0 && y < S && x >= 0 && x < S) f[y * S + x] = 3;
+    return f;
+  }
+  brickAt(x, y) {
+    const r = ROWS.indexOf(y);
+    if (r < 0) return null;
+    const c = Math.floor((x - 3) / 4), off = (x - 3) - c * 4;
+    return c >= 0 && c < 11 && off < 3 && this.bricks[r][c] ? [r, c] : null;
+  }
+  step(action) {
+    this.paddle = Math.min(Math.max(this.paddle + (action - 1) * 2, 2), S - 2 - PW);
+    let [x, y] = this.ball, [vx, vy] = this.vel, nx = x + vx, ny = y + vy;
+    if (nx < 2 || nx + 2 > S - 2) { nx = x - vx; vx = -vx; }
+    if (ny < 2) { ny = y - vy; vy = -vy; }
+    let hit = null;
+    for (const px of [nx, nx + 1]) for (const py of [ny, ny + 1]) hit = hit || this.brickAt(px, py);
+    if (hit) { this.bricks[hit[0]][hit[1]] = false; vy = -vy; ny = y; }
+    if (vy > 0 && ny + 2 > PY && y + 2 <= PY && this.paddle - 1 <= nx && nx <= this.paddle + PW - 1) {
+      vy = -1; ny = PY - 2; vx = nx + 1 - (this.paddle + PW / 2) < 0 ? -1 : 1;
+    }
+    this.ball = [nx, ny]; this.vel = [vx, vy];
+    if (ny > S - 2 || !this.bricks.some((r) => r.some(Boolean))) this.reset();
+  }
+}
+
+function draw(canvas, frame) {
+  const ctx = canvas.getContext("2d"), img = ctx.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) { const c = PALETTE[frame[i]]; img.data.set([c[0], c[1], c[2], 255], i * 4); }
+  ctx.putImageData(img, 0, 0);
+}
+
+const game = new Breakout();
+let history = [], session = null, running = false, busy = false, held = 0, steps = 0;
+const keys = { left: false, right: false };
+const action = () => (keys.left && !keys.right ? 0 : keys.right && !keys.left ? 2 : 1);
+
+function sync() {
+  history = [];
+  for (let i = 0; i < 4; i++) { history.push(game.frame()); if (i < 3) game.step(1); }
+  steps = 0;
+  draw(document.getElementById("real"), history[3]);
+  draw(document.getElementById("dream"), history[3]);
+}
+
+async function tick() {
+  if (!running || busy) return;
+  busy = true;
+  const a = action();
+  game.step(a);
+  draw(document.getElementById("real"), game.frame());
+  const input = new BigInt64Array(4 * S * S);
+  history.forEach((f, k) => f.forEach((v, i) => (input[k * S * S + i] = BigInt(v))));
+  const out = await session.run({
+    frames: new ort.Tensor("int64", input, [1, 4, S, S]),
+    action: new ort.Tensor("int64", BigInt64Array.from([BigInt(a)]), [1]),
+  });
+  const logits = out.logits.data, next = new Uint8Array(S * S);
+  for (let i = 0; i < S * S; i++) {
+    let best = 0;
+    for (let c = 1; c < 4; c++) if (logits[c * S * S + i] > logits[best * S * S + i]) best = c;
+    next[i] = best;
+  }
+  history = [...history.slice(1), next];
+  draw(document.getElementById("dream"), next);
+  steps++;
+  document.getElementById("status").textContent = `paso ${steps} desde la última sincronización`;
+  busy = false;
+}
+
+async function boot() {
+  const bytes = Uint8Array.from(atob(MODEL), (c) => c.charCodeAt(0));
+  session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
+  sync();
+  document.getElementById("status").textContent = "Listo. Toca Jugar.";
+  setInterval(tick, 66);
+}
+
+const bindKey = (e, down) => {
+  if (["ArrowLeft", "a", "A"].includes(e.key)) keys.left = down;
+  if (["ArrowRight", "d", "D"].includes(e.key)) keys.right = down;
+};
+addEventListener("keydown", (e) => bindKey(e, true));
+addEventListener("keyup", (e) => bindKey(e, false));
+for (const [id, k] of [["left", "left"], ["right", "right"]]) {
+  const b = document.getElementById(id);
+  b.addEventListener("pointerdown", () => (keys[k] = true));
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => (keys[k] = false));
+}
+document.getElementById("start").addEventListener("click", (e) => {
+  running = !running;
+  e.target.textContent = running ? "Pausa" : "Jugar";
+});
+document.getElementById("sync").addEventListener("click", sync);
+boot().catch((err) => (document.getElementById("status").textContent = "No se pudo cargar la red: " + err.message));
+</script>
+</body>
+</html>

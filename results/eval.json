@@ -1,0 +1,32 @@
+{
+ "rollouts": 60,
+ "step_10": {
+  "rollouts": 60,
+  "ball_within_2px": 1.0,
+  "paddle_within_1px": 0.2,
+  "pixels_right": 0.9923,
+  "bricks_off_by": 0.0
+ },
+ "step_50": {
+  "rollouts": 57,
+  "ball_within_2px": 0.211,
+  "paddle_within_1px": 0.035,
+  "pixels_right": 0.9636,
+  "bricks_off_by": 3.03
+ },
+ "step_100": {
+  "rollouts": 55,
+  "ball_within_2px": 0.0,
+  "paddle_within_1px": 0.018,
+  "pixels_right": 0.9056,
+  "bricks_off_by": 18.54
+ },
+ "step_200": {
+  "rollouts": 54,
+  "ball_within_2px": 0.0,
+  "paddle_within_1px": 0.037,
+  "pixels_right": 0.8568,
+  "bricks_off_by": 27.75
+ },
+ "steps_until_ball_drifts_median": 17
+}
