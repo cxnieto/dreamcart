@@ -9,7 +9,7 @@ pip install -e ".[dev]"
 python -m dreamcart.export      # builds docs/index.html with the model inside
 ```
 
-Open `docs/index.html` in a browser. The network runs there through onnxruntime-web: arrows or A/D to move, and **Volver a sincronizar** copies the real game into the dream again.
+Play it at **https://cxnieto.github.io/dreamcart/**, or open `docs/index.html` in a browser. The network runs there through onnxruntime-web: arrows or A/D to move, and **Volver a sincronizar** copies the real game into the dream again.
 
 ## How it works
 
